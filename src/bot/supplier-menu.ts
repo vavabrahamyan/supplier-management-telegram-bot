@@ -1,5 +1,7 @@
+import type { BatchMenu } from './price-batches.ts';
 import { randomBytes } from 'node:crypto';
 import { Markup, type Context, type Telegraf } from 'telegraf';
+import type { Logger } from '../utils/logger.types.ts';
 import { NoteChangedError, InvalidNoteError, type NoteRepository } from '../features/notes/note.repository.ts';
 import { notePages } from '../features/notes/note.ts';
 import { WaitingChangedError, OrderCapacityError, type WaitingRepository } from '../features/waiting/waiting.repository.ts';
@@ -19,7 +21,7 @@ const weekdays = ['Ամեն երկուշաբթի', 'Ամեն երեքշաբթի'
 const prompts: Record<SupplierField, string> = { name: 'Մուտքագրեք նոր անվանումը։', phone: 'Մուտքագրեք նոր հեռախոսահամար(ներ)', website: 'Մուտքագրեք նոր կայք', address: 'Մուտքագրեք նոր հասցեն։', productTypes: 'Ընտրեք ապրանքատեսակը։', orderDays: 'Ընտրեք պատվերի օրերը։', deliveryDays: 'Ընտրեք առաքման օրերը։', workingHours: 'Մուտքագրեք նոր աշխատանքային ժամերը՝ ԺԺ:ՐՐ-ԺԺ:ՐՐ։', paymentTerms: 'Ընտրեք վճարման եղանակը։', generalInformation: 'Մուտքագրեք նոր ընդհանուր տեղեկությունը։' };
 const details = ['phone', 'website', 'address', 'productTypes', 'orderDays', 'deliveryDays', 'workingHours', 'paymentTerms', 'generalInformation'] as const;
 
-export function registerSupplierMenu(bot: Telegraf, repository: SupplierRepository, orders: OrderRepository, waiting: WaitingRepository, notes: NoteRepository): void {
+export function registerSupplierMenu(bot: Telegraf, repository: SupplierRepository, orders: OrderRepository, waiting: WaitingRepository, notes: NoteRepository, logger?: Logger, batchMenu?: BatchMenu): void {
   const sessions = new Map<string, Interaction>();
   const sessionKey = (ctx: Context) => `${ctx.chat!.id}:${ctx.from!.id}`;
   const list = (query?: string) => query === undefined ? repository.listActive() : repository.searchByName(query);
@@ -57,7 +59,7 @@ export function registerSupplierMenu(bot: Telegraf, repository: SupplierReposito
         const information = details.flatMap((field) => supplier[field] ? [`${text[field]}: ${supplier[field]}`] : []).join('\n');
         message = supplier.name + (information ? `\n\n${information}` : '');
         boldName = supplier.name;
-        buttons = [[Markup.button.callback(`${text.order} (${orders.list(screen.id).length})`, callback(state, 'order')), Markup.button.callback(`${text.waiting} (${waiting.list(screen.id).length})`, callback(state, 'waiting'))], [Markup.button.callback(`${text.notes} (${notes.active(screen.id) ? text.noteActive : text.noteNone})`, callback(state, 'notes'))], [Markup.button.callback(text.information, callback(state, 'info')), Markup.button.callback(text.archive, callback(state, 'archive'))], [Markup.button.callback(text.back, callback(state, 'back'))]];
+        buttons = [[Markup.button.callback(`${text.order} (${orders.list(screen.id).length})`, callback(state, 'order')), Markup.button.callback(`${text.waiting} (${waiting.list(screen.id).length})`, callback(state, 'waiting'))], [Markup.button.callback(`${text.notes} (${notes.active(screen.id) ? text.noteActive : text.noteNone})`, callback(state, 'notes'))], ...(batchMenu ? [[Markup.button.callback(text.prices, callback(state, 'prices'))]] : []), [Markup.button.callback(text.information, callback(state, 'info')), Markup.button.callback(text.archive, callback(state, 'archive'))], [Markup.button.callback(text.back, callback(state, 'back'))]];
       } else if (screen.kind === 'note' || screen.kind === 'noteDone' || screen.kind === 'noteInput') {
         const note = notes.active(screen.id);
         boldName = supplier.name.slice(0, 200);
@@ -229,6 +231,11 @@ export function registerSupplierMenu(bot: Telegraf, repository: SupplierReposito
     else if (action === 'search' && screen.kind === 'list') next = { kind: 'search' };
     else if (action === 'info' && (screen.kind === 'workspace' || screen.kind === 'edit')) next = { ...screen, kind: 'information' };
     else if (action === 'workspace' && (screen.kind === 'information' || screen.kind === 'confirmArchive' || screen.kind === 'order' || screen.kind === 'waiting' || screen.kind === 'note')) next = workspace(screen);
+    else if (action === 'prices' && screen.kind === 'workspace' && batchMenu) {
+      sessions.delete(sessionKey(ctx)); await ctx.answerCbQuery();
+      await batchMenu.open(ctx, screen.id, async (backCtx) => render(backCtx, screen));
+      return;
+    }
     else if (action === 'notes' && screen.kind === 'workspace') {
       const current = notes.active(screen.id);
       next = { ...screen, kind: 'note', notePage: 0, version: current ? { id: current.id, revision: current.revision } : null };

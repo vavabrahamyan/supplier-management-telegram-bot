@@ -6,4 +6,5 @@ export interface Config {
   timezone: string;
   databasePath: string;
   logLevel: LogLevel;
+  googleDriveRootFolderId?: string;
 }

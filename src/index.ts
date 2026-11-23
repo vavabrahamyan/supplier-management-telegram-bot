@@ -3,6 +3,9 @@ import { createBot } from './bot/bot.ts';
 import { loadConfig } from './config/config.ts';
 import { createLogger } from './utils/logger.ts';
 import { openDatabase } from './db/database.ts';
+import { BatchRepository } from './features/price-list-batches/batch.repository.ts';
+import { BatchService } from './features/price-list-batches/batch.service.ts';
+import { GoogleDrive } from './integrations/google-drive/drive.ts';
 import { NoteRepository } from './features/notes/note.repository.ts';
 import { WaitingRepository } from './features/waiting/waiting.repository.ts';
 import { OrderRepository } from './features/orders/order.repository.ts';
@@ -12,7 +15,17 @@ async function main(): Promise<void> {
   const config = loadConfig(process.env);
   const logger = createLogger(config.logLevel);
   const db = openDatabase(config.databasePath);
-  const bot = createBot(config, logger, new SupplierRepository(db), new OrderRepository(db), new WaitingRepository(db), new NoteRepository(db));
+  let batches: { repository: BatchRepository; service: BatchService } | undefined;
+  if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+    try {
+      const drive = new GoogleDrive(process.env.GOOGLE_CLIENT_ID.trim(), process.env.GOOGLE_CLIENT_SECRET.trim(), process.env.GOOGLE_TOKEN_PATH || './data/google-drive-token.json', logger);
+      if (config.googleDriveRootFolderId) {
+        const batchRepository = new BatchRepository(db);
+        batches = { repository: batchRepository, service: new BatchService(batchRepository, drive, config.googleDriveRootFolderId) };
+      }
+    } catch { logger.warn('Drive', 'Google Drive configuration is unavailable'); }
+  }
+  const bot = createBot(config, logger, new SupplierRepository(db), new OrderRepository(db), new WaitingRepository(db), new NoteRepository(db), batches);
   // launch resolves when polling stops, so register signal handlers first.
   let stopping = false;
   const shutdown = (signal: string): void => {
@@ -31,8 +44,10 @@ async function main(): Promise<void> {
   process.once('SIGTERM', shutdown);
   logger.info('Bot', 'Starting application');
   try {
+    logger.info('Bot', 'Registering Telegram commands');
     await bot.telegram.setMyCommands([{ command: 'start', description: 'Մատակարարներ' }, { command: 'new', description: 'Գլխավոր էջ' }, { command: 'addsupplier', description: 'Ավելացնել մատակարար' }, { command: 'cancel', description: 'Չեղարկել' }]);
-    await bot.launch();
+    logger.info('Bot', 'Telegram commands registered; connecting');
+    await bot.launch({}, () => logger.info('Bot', 'Telegram bot identity retrieved'));
   } finally {
     process.removeListener('SIGINT', shutdown);
     process.removeListener('SIGTERM', shutdown);
@@ -42,7 +57,7 @@ async function main(): Promise<void> {
 
 main().catch((error: unknown) => {
   // Config errors are authored locally; Telegram and network errors can contain the token.
-  const message = error instanceof Error && /^(BOT_TOKEN|ALLOWED_TELEGRAM_USERNAMES|TIMEZONE|LOG_LEVEL) (is required|must be)/.test(error.message)
+  const message = error instanceof Error && /^(BOT_TOKEN|ALLOWED_TELEGRAM_USERNAMES|TIMEZONE|LOG_LEVEL|GOOGLE_DRIVE_ROOT_FOLDER_ID) (is required|must be)/.test(error.message)
     ? error.message : 'Application failed to start';
   createLogger('error').error('Startup', message);
   process.exitCode = 1;

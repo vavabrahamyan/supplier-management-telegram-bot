@@ -1,0 +1,53 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openDatabase } from '../src/db/database.ts';
+import { SupplierRepository } from '../src/features/suppliers/supplier.repository.ts';
+import { OrderRepository } from '../src/features/orders/order.repository.ts';
+import { WaitingRepository } from '../src/features/waiting/waiting.repository.ts';
+import { NoteRepository } from '../src/features/notes/note.repository.ts';
+import { BatchRepository } from '../src/features/price-list-batches/batch.repository.ts';
+import { BatchService } from '../src/features/price-list-batches/batch.service.ts';
+import { createBot } from '../src/bot/bot.ts';
+import { loadConfig } from '../src/config/config.ts';
+import { createLogger } from '../src/utils/logger.ts';
+
+test('Telegram collects multiple files and confirms brand replacements', async () => {
+  const db = openDatabase(':memory:'); const suppliers = new SupplierRepository(db); const supplier = suppliers.create({name: 'Alex'});
+  const files = new Map<string, any>([['root', {id: 'root', mimeType: 'application/vnd.google-apps.folder'}]]); let id = 0;
+  const drive = { async generateId() { return `id${++id}`; }, async get(key: string) { if (!files.has(key)) throw Object.assign(new Error('missing'), {code: 404}); return files.get(key); }, async createFolder(key: string, name: string, parent?: string) { files.set(key, {id: key, name, parents: [parent], mimeType: 'application/vnd.google-apps.folder'}); }, async upload(key: string, name: string, _mime: string, parent: string, data: Buffer) { files.set(key, {id: key, name, parents: [parent], size: String(data.length)}); }, async move() {}, async rename(key: string, name: string) { files.get(key).name = name; } };
+  const repo = new BatchRepository(db);
+  const bot = createBot(loadConfig({BOT_TOKEN: 'fake', ALLOWED_TELEGRAM_USERNAMES: 'Alice'}), createLogger('error'), suppliers, new OrderRepository(db), new WaitingRepository(db), new NoteRepository(db), {repository: repo, service: new BatchService(repo, drive, 'root')});
+  bot.catch((error) => { throw error; });
+  bot.botInfo = {id: 1, is_bot: true, first_name: 'Test', username: 'test_bot', can_join_groups: false, can_read_all_group_messages: false, supports_inline_queries: false};
+  const proto = Object.getPrototypeOf(bot.telegram) as typeof bot.telegram; const original = proto.callApi; const originalFetch = globalThis.fetch;
+  const calls: {method: string; payload: any}[] = []; let nextMessage = 100, activeMessage = 0, update = 0;
+  proto.callApi = (async (method: string, payload: any) => { calls.push({method, payload}); if (method === 'getFile') return {file_id: 'f', file_unique_id: 'u', file_path: 'test'}; if (method === 'sendMessage') { const mid = ++nextMessage; if (payload.reply_markup) activeMessage = mid; return {message_id: mid}; } if (method === 'editMessageText') activeMessage = payload.message_id; return true; }) as typeof bot.telegram.callApi;
+  globalThis.fetch = (async () => new Response('abc')) as typeof fetch;
+  const from = {id: 7, is_bot: false, first_name: 'User', username: 'Alice'}; const chat = {id: 7, type: 'private' as const};
+  const send = async (text: string) => bot.handleUpdate({update_id: ++update, message: {message_id: update, date: 0, chat, from, text, ...(text.startsWith('/') ? {entities: [{type: 'bot_command' as const, offset: 0, length: text.length}]} : {})}});
+  const doc = async (name: string) => bot.handleUpdate({update_id: ++update, message: {message_id: update, date: 0, chat, from, document: {file_id: name, file_unique_id: name, file_name: name, file_size: 3, mime_type: 'application/pdf'}}});
+  const photo = async () => bot.handleUpdate({update_id: ++update, message: {message_id: update, date: 0, chat, from, photo: [{file_id: 'image', file_unique_id: 'image', width: 100, height: 100, file_size: 3}]}});
+  const latest = () => calls.filter((x) => (x.method === 'sendMessage' || x.method === 'editMessageText') && x.payload.reply_markup).at(-1)!.payload;
+  const button = (text: string) => latest().reply_markup.inline_keyboard.flat().find((x: any) => x.text === text)?.callback_data as string;
+  const click = async (data: string) => { if (!data) throw new Error(JSON.stringify(latest())); return bot.handleUpdate({update_id: ++update, callback_query: {id: String(update), from, chat_instance: 'x', message: {message_id: activeMessage, date: 0, chat}, data}}); };
+  try {
+    await send('/start'); await click(button('Alex')); await click(button('📄 Գնացուցակներ'));
+    await click(button('➕ Վերբեռնել գնացուցակ')); await doc('one.pdf');
+    assert.match(latest().text, /Ստացված ֆայլեր: 1/); assert.ok(button('✅ Վերբեռնումն ավարտված է'));
+    await photo(); assert.match(latest().text, /Ստացված ֆայլեր: 2/); assert.ok(button('❌ Չեղարկել'));
+    await click(button('✅ Վերբեռնումն ավարտված է')); await click(button('➕ Նոր ապրանքանիշ')); await send('Dager');
+    let current = repo.list(supplier.id).find((v) => v.status === 'current')!;
+    assert.equal(repo.files(supplier.id, current.id).length, 2);
+    assert.equal(files.get(current.folderId).parents[0], repo.supplierFolder(supplier.id));
+    await click(button('➕ Վերբեռնել գնացուցակ')); await doc('cancel.pdf'); await click(button('❌ Չեղարկել'));
+    assert.equal(repo.list(supplier.id).length, 1);
+    await click(button('➕ Վերբեռնել գնացուցակ')); await doc('two.pdf'); await click(button('✅ Վերբեռնումն ավարտված է')); await click(button('Dager'));
+    assert.equal(repo.list(supplier.id).filter((v) => v.status === 'current').length, 1);
+    const old = current; const prior = button('✅ Փոխարինել'); await click(prior);
+    await click(prior); assert.match(calls.at(-1)?.payload.text, /ակտիվ չէ/);
+    current = repo.list(supplier.id).find((v) => v.status === 'current')!;
+    assert.notEqual(current.id, old.id); assert.match(files.get(old.folderId).name, /^\[Archived\] /);
+    await click(button('🗂 Արխիվ: Dager'));
+    assert.ok(latest().reply_markup.inline_keyboard.flat().some((x: any) => x.url?.includes(old.folderId)));
+  } finally { proto.callApi = original; globalThis.fetch = originalFetch; db.close(); }
+});

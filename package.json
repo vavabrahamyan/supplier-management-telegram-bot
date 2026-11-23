@@ -18,6 +18,8 @@
     "pretypecheck": "node scripts/check-node.cjs",
     "pretest": "node scripts/check-node.cjs",
     "drive:auth": "node scripts/google-drive-auth.cjs",
+    "drive:create-root": "node scripts/google-drive-create-root.cjs",
+    "predrive:create-root": "node scripts/check-node.cjs",
     "predrive:auth": "node scripts/check-node.cjs"
   },
   "dependencies": {

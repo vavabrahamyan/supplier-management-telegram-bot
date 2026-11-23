@@ -105,6 +105,45 @@ const migrations = [
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   );
   CREATE UNIQUE INDEX drive_one_pending_replacement ON drive_operations(price_list_id) WHERE price_list_id IS NOT NULL AND state != 'archived';`,
+  `ALTER TABLE price_lists ADD COLUMN product_name TEXT;
+  ALTER TABLE price_lists ADD COLUMN product_key TEXT;
+  CREATE UNIQUE INDEX price_lists_product_key ON price_lists(supplier_id, product_key) WHERE product_key IS NOT NULL;
+  CREATE UNIQUE INDEX drive_one_pending_supplier ON drive_operations(supplier_id) WHERE state != 'archived';`,
+  `CREATE TABLE price_brands (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+    name_key TEXT NOT NULL CHECK(length(name_key) > 0),
+    UNIQUE(supplier_id, name_key)
+  );
+  CREATE TABLE price_batch_suppliers (
+    supplier_id INTEGER PRIMARY KEY REFERENCES suppliers(id),
+    folder_id TEXT NOT NULL UNIQUE
+  );
+  CREATE TABLE price_batch_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    brand_id INTEGER NOT NULL REFERENCES price_brands(id),
+    folder_id TEXT NOT NULL UNIQUE,
+    folder_name TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('uploading', 'current', 'archived')),
+    previous_version_id INTEGER REFERENCES price_batch_versions(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    archived_at TEXT
+  );
+  CREATE UNIQUE INDEX price_batch_one_current ON price_batch_versions(brand_id) WHERE status = 'current';
+  CREATE UNIQUE INDEX price_batch_one_upload ON price_batch_versions(brand_id) WHERE status = 'uploading';
+  CREATE TABLE price_batch_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    version_id INTEGER NOT NULL REFERENCES price_batch_versions(id),
+    telegram_unique_id TEXT NOT NULL,
+    telegram_file_id TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    file_size INTEGER NOT NULL CHECK(file_size > 0 AND file_size <= 20000000),
+    drive_file_id TEXT NOT NULL UNIQUE,
+    verified INTEGER NOT NULL DEFAULT 0 CHECK(verified IN (0, 1)),
+    UNIQUE(version_id, telegram_unique_id)
+  );`,
 ];
 
 export function openDatabase(path: string): DatabaseSync {

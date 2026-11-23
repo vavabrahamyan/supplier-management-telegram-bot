@@ -37,7 +37,7 @@ Each supplier can have one active combined note. Add text to append it with a ne
 
 ## Google Drive setup (foundation only)
 
-Price-list upload and replacement are still under development and are not available in Telegram yet. The following prepares local OAuth credentials for that future integration:
+Price-list uploads and replacements are available for testing, but recovery and live end-to-end verification are incomplete; do not treat the integration as production-ready. The following prepares local OAuth credentials:
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create or select a project and enable the Google Drive API.
 2. Configure the OAuth consent screen and add your Google account as a test user if the application is in testing mode.
@@ -45,4 +45,19 @@ Price-list upload and replacement are still under development and are not availa
 4. Run `npm run drive:auth` on the machine where you can open a browser. Open the displayed link, sign in as the Drive owner, and grant access. The helper listens on a temporary loopback port and saves the refresh token with owner-only file permissions at `./data/google-drive-token.json` by default. It refuses to overwrite an existing token file.
 5. Keep `.env` and the token file private. If `GOOGLE_TOKEN_PATH` is changed, ensure the new path is outside the repository or explicitly ignored, and accessible only to the bot user. Revoke access in your Google account if credentials are exposed.
 
-The requested `drive.file` scope grants access to files created or explicitly opened with the application, rather than the entire Drive. The OAuth token may expire or be revoked; reauthorization may be needed. No Drive data is accessed by the bot at this stage.
+The requested `drive.file` scope grants access to files created or explicitly opened with the application, rather than the entire Drive. The OAuth token may expire or be revoked; reauthorization may be needed. The bot uses the configured credentials when a price-list action is requested.
+
+## Price lists
+
+Open a supplier’s price lists and start an upload. Send one or more documents or photos up to 20 MB each, select Upload Complete, and choose an existing brand or enter a new brand name. Telegram photos may be compressed and use an automatically generated JPEG filename; send an image as a document to preserve its original format and filename. Replacements require confirmation. Current files and archived versions have Drive links. Reserved uploads can be resumed with the recovery button; files collected before Upload Complete are held in memory and must be sent again after a restart. Recovery checks filename and size, not a content hash, and has not been verified against the live Drive API.
+
+Set `GOOGLE_DRIVE_ROOT_FOLDER_ID` in `.env` to use the new batch workflow with an existing Drive folder. Copy the ID from the folder URL after `/folders/`, without the rest of the URL. The OAuth account must be able to access the folder under the `drive.file` scope. Each supplier gets a folder containing dated brand-version folders; replaced version folders receive an `[Archived]` prefix. Price lists recorded by the previous implementation are not shown in the new interface and their files and metadata are not migrated automatically; the original records and Drive files remain intact. Changing the configured root for existing data requires a separate migration procedure.
+
+To set up an app-managed root folder:
+
+1. Complete the Google Drive OAuth setup above and retain the saved refresh token.
+2. Run `npm run drive:create-root` once. It creates `Price Lists [bot]` in My Drive, verifies access, and prints `GOOGLE_DRIVE_ROOT_FOLDER_ID=<folder-id>` in the terminal.
+3. Copy the printed line into `.env`, replacing the existing setting, and restart the bot.
+4. Open Google Drive and check that `Price Lists [bot]` exists. Upload a test price list through Telegram and confirm the supplier and dated brand folders appear inside it.
+
+Each run creates a new folder; if verification fails, inspect Drive before retrying. This does not move or migrate files from an existing root. Existing supplier-folder mappings may require a separate migration before changing roots.

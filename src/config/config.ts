@@ -23,7 +23,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const logLevel = env.LOG_LEVEL?.trim() || 'info';
   if (!levels.includes(logLevel)) throw new Error('LOG_LEVEL must be debug, info, warn, or error');
 
+  const googleDriveRootFolderId = env.GOOGLE_DRIVE_ROOT_FOLDER_ID?.trim() || undefined;
+  if (googleDriveRootFolderId && !/^[A-Za-z0-9_-]{1,256}$/.test(googleDriveRootFolderId)) throw new Error('GOOGLE_DRIVE_ROOT_FOLDER_ID must be a valid Drive folder ID');
+
   return {
+    googleDriveRootFolderId,
     botToken,
     allowedTelegramUsernames: new Set(usernames.map((name) => name.toLowerCase())),
     timezone,

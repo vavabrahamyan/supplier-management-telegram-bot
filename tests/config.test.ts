@@ -19,3 +19,9 @@ test('rejects invalid time zones and log levels without echoing values', () => {
   assert.throws(() => loadConfig({ ...valid, TIMEZONE: 'invalid' }), /TIMEZONE/);
   assert.throws(() => loadConfig({ ...valid, LOG_LEVEL: 'invalid' }), /LOG_LEVEL/);
 });
+
+ test('validates optional Drive root folder ID without echoing invalid values', () => {
+  assert.equal(loadConfig({ ...valid, GOOGLE_DRIVE_ROOT_FOLDER_ID: ' folder_ID-123 ' }).googleDriveRootFolderId, 'folder_ID-123');
+  assert.equal(loadConfig({ ...valid, GOOGLE_DRIVE_ROOT_FOLDER_ID: '' }).googleDriveRootFolderId, undefined);
+  assert.throws(() => loadConfig({ ...valid, GOOGLE_DRIVE_ROOT_FOLDER_ID: 'private value' }), (error: unknown) => error instanceof Error && /GOOGLE_DRIVE_ROOT_FOLDER_ID/.test(error.message) && !error.message.includes('private value'));
+});

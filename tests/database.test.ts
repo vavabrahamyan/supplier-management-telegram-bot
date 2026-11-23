@@ -23,7 +23,7 @@ test('initializes directories and repeatable migrations with foreign keys enable
     assert.throws(() => db.prepare('INSERT INTO child VALUES (?)').run(999));
     db.close();
     const reopened = openDatabase(path);
-    try { assert.equal(reopened.prepare('SELECT count(*) AS count FROM schema_migrations').get()?.count, 7); }
+    try { assert.equal(reopened.prepare('SELECT count(*) AS count FROM schema_migrations').get()?.count, 9); }
     finally { reopened.close(); }
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
@@ -110,7 +110,7 @@ test('upgrades a version 2 database without changing existing supplier data', ()
   try {
     const db = openDatabase(path);
     try {
-      assert.deepEqual(db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7]);
+      assert.deepEqual(db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
       const supplier = new SupplierRepository(db).getById(42);
       assert.equal(supplier?.name, 'Existing');
       assert.equal(supplier?.phone, '012345678');
@@ -139,7 +139,7 @@ test('upgrades a version 3 database without altering existing order items', () =
     const upgraded = openDatabase(path);
     try {
       assert.deepEqual(new OrderRepository(upgraded).list(supplier.id)[0], before);
-      assert.equal(upgraded.prepare('SELECT count(*) AS n FROM schema_migrations').get()?.n, 7);
+      assert.equal(upgraded.prepare('SELECT count(*) AS n FROM schema_migrations').get()?.n, 9);
       assert.equal(upgraded.prepare('SELECT count(*) AS n FROM waiting_items').get()?.n, 0);
     } finally { upgraded.close(); }
   } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -159,7 +159,7 @@ test('upgrades a version 4 database preserving waiting data', () => {
     const upgraded = openDatabase(path);
     try {
       assert.deepEqual(upgraded.prepare('SELECT * FROM waiting_items').get(), before);
-      assert.equal(upgraded.prepare('SELECT count(*) AS n FROM schema_migrations').get()?.n, 7);
+      assert.equal(upgraded.prepare('SELECT count(*) AS n FROM schema_migrations').get()?.n, 9);
       assert.equal(upgraded.prepare('SELECT count(*) AS n FROM item_history').get()?.n, 0);
     } finally { upgraded.close(); }
   } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -203,7 +203,7 @@ test('upgrades version 5 while preserving supplier and business data', () => {
       assert.equal(new SupplierRepository(upgraded).getById(supplier.id)?.name, 'Existing note supplier');
       assert.deepEqual(new OrderRepository(upgraded).list(supplier.id), before);
       assert.equal(upgraded.prepare('SELECT count(*) AS n FROM supplier_notes').get()?.n, 0);
-      assert.equal(upgraded.prepare('SELECT count(*) AS n FROM schema_migrations').get()?.n, 7);
+      assert.equal(upgraded.prepare('SELECT count(*) AS n FROM schema_migrations').get()?.n, 9);
     } finally { upgraded.close(); }
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
@@ -219,8 +219,25 @@ test('upgrades version 6 without losing existing notes or supplier data', () => 
     try {
       assert.equal(new SupplierRepository(upgraded).getById(supplier.id)?.name, 'Existing price list supplier');
       assert.equal(upgraded.prepare('SELECT text FROM supplier_notes WHERE supplier_id = ?').get(supplier.id)?.text, 'Existing note');
-      assert.equal(upgraded.prepare('SELECT count(*) AS n FROM schema_migrations').get()?.n, 7);
+      assert.equal(upgraded.prepare('SELECT count(*) AS n FROM schema_migrations').get()?.n, 9);
       assert.equal(upgraded.prepare('SELECT count(*) AS n FROM price_lists').get()?.n, 0);
+    } finally { upgraded.close(); }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('version 7 price-list data survives product-name migration', () => {
+  const { directory, path, db } = temporaryDatabase();
+  try {
+    const supplier = new SupplierRepository(db).create({ name: 'Existing' });
+    const id = Number(db.prepare('INSERT INTO price_lists (supplier_id) VALUES (?)').run(supplier.id).lastInsertRowid);
+    db.prepare('INSERT INTO price_list_versions (price_list_id, drive_file_id, filename) VALUES (?, ?, ?)').run(id, 'existing-file', 'prices.pdf');
+    db.exec('DROP INDEX price_lists_product_key; DROP INDEX drive_one_pending_supplier; ALTER TABLE price_lists DROP COLUMN product_key; ALTER TABLE price_lists DROP COLUMN product_name; DELETE FROM schema_migrations WHERE version = 8');
+    db.close();
+    const upgraded = openDatabase(path);
+    try {
+      assert.equal(upgraded.prepare('SELECT drive_file_id FROM price_list_versions WHERE price_list_id = ?').get(id)?.drive_file_id, 'existing-file');
+      assert.equal(new SupplierRepository(upgraded).getById(supplier.id)?.name, 'Existing');
+      assert.equal(upgraded.prepare('SELECT count(*) AS n FROM schema_migrations').get()?.n, 9);
     } finally { upgraded.close(); }
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
