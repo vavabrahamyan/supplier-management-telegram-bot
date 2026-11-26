@@ -88,6 +88,7 @@ test('supplier menu creation, search, navigation, stale buttons and authorizatio
     await click(button('📋 Պատվեր (0)'));
     assert.match(latest().text, /դատարկ է/);
     await click(button('➕ Ավելացնել ապրանքներ'));
+    assert.match(latest().text.split('\n')[0], /\u2003/);
     await send('Filter 2, Belt 3\nOil');
     assert.match(latest().text, /Filter 2\nBelt 3\nOil/);
     assert.equal(latest().reply_markup.inline_keyboard.flat().find((b: any) => b.copy_text)?.copy_text.text, 'Filter 2\nBelt 3\nOil');
@@ -148,8 +149,8 @@ test('supplier menu creation, search, navigation, stale buttons and authorizatio
     await send('12345');
     assert.match(latest().text, /ձևաչափով/);
     assert.equal(repo.searchByName('Alpha')[0]?.phone, null);
-    await send('012345678');
-    assert.equal(repo.searchByName('Alpha')[0]?.phone, '012345678');
+    await send('012 345 678, +374 123 456 78');
+    assert.equal(repo.searchByName('Alpha')[0]?.phone, '012345678,+37412345678');
     await click(button('✏️ Խմբագրել Հեռախոս'));
     await click(button('🗑 Մաքրել'));
     assert.equal(repo.searchByName('Alpha')[0]?.phone, null);
@@ -169,6 +170,7 @@ test('supplier menu creation, search, navigation, stale buttons and authorizatio
     await click(button('Ամեն երկուշաբթի'));
     assert.equal(repo.searchByName('Alpha')[0]?.deliveryDays, 'Ամեն երկուշաբթի');
     await click(button('✏️ Խմբագրել Աշխատանքային ժամեր'));
+    assert.match(latest().text.split('\n')[0], /\u2003/);
     await send('25:00-12:00');
     assert.match(latest().text, /ձևաչափով/);
     await send('09:30-18:00');

@@ -40,6 +40,13 @@ export class BatchRepository {
     if (Number(result.changes) !== 1) throw new Error('Invalid batch file');
   }
 
+  archive(supplierId: number, versionId: number): void {
+    const result = this.db.prepare(`UPDATE price_batch_versions SET status = 'archived', archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE id = ? AND status = 'current' AND brand_id IN (SELECT id FROM price_brands WHERE supplier_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM price_batch_versions pending WHERE pending.previous_version_id = ? AND pending.status = 'uploading')`).run(versionId, supplierId, versionId);
+    if (Number(result.changes) !== 1) throw new Error('Price list changed');
+  }
+
   complete(supplierId: number, versionId: number): void {
     transaction(this.db, () => {
       const row = this.db.prepare("SELECT v.* FROM price_batch_versions v JOIN price_brands b ON b.id = v.brand_id WHERE v.id = ? AND b.supplier_id = ? AND v.status = 'uploading'").get(versionId, supplierId);

@@ -31,13 +31,14 @@ test('Telegram collects multiple files and confirms brand replacements', async (
   const button = (text: string) => latest().reply_markup.inline_keyboard.flat().find((x: any) => x.text === text)?.callback_data as string;
   const click = async (data: string) => { if (!data) throw new Error(JSON.stringify(latest())); return bot.handleUpdate({update_id: ++update, callback_query: {id: String(update), from, chat_instance: 'x', message: {message_id: activeMessage, date: 0, chat}, data}}); };
   try {
-    await send('/start'); await click(button('Alex')); await click(button('📄 Գնացուցակներ'));
+    await send('/start'); await click(button('Alex')); await click(button('📄 Գնացուցակներ (0)'));
     await click(button('➕ Վերբեռնել գնացուցակ')); await doc('one.pdf');
-    assert.match(latest().text, /Ստացված ֆայլեր: 1/); assert.ok(button('✅ Վերբեռնումն ավարտված է'));
-    await photo(); assert.match(latest().text, /Ստացված ֆայլեր: 2/); assert.ok(button('❌ Չեղարկել'));
+    await photo(); await new Promise((resolve) => setTimeout(resolve, 1100)); assert.match(latest().text, /Ստացված ֆայլեր: 2/); assert.ok(button('❌ Չեղարկել'));
+    assert.equal(calls.filter((call) => call.method === 'sendMessage' && call.payload.text?.startsWith('Ստացված ֆայլեր:')).length, 1);
     await click(button('✅ Վերբեռնումն ավարտված է')); await click(button('➕ Նոր ապրանքանիշ')); await send('Dager');
     let current = repo.list(supplier.id).find((v) => v.status === 'current')!;
     assert.equal(repo.files(supplier.id, current.id).length, 2);
+    assert.deepEqual(repo.files(supplier.id, current.id).map((file) => file.filename), ['one.pdf', 'photo-image.jpg']);
     assert.equal(files.get(current.folderId).parents[0], repo.supplierFolder(supplier.id));
     await click(button('➕ Վերբեռնել գնացուցակ')); await doc('cancel.pdf'); await click(button('❌ Չեղարկել'));
     assert.equal(repo.list(supplier.id).length, 1);
@@ -47,7 +48,16 @@ test('Telegram collects multiple files and confirms brand replacements', async (
     await click(prior); assert.match(calls.at(-1)?.payload.text, /ակտիվ չէ/);
     current = repo.list(supplier.id).find((v) => v.status === 'current')!;
     assert.notEqual(current.id, old.id); assert.match(files.get(old.folderId).name, /^\[Archived\] /);
-    await click(button('🗂 Արխիվ: Dager'));
+    assert.ok(button('Dager'));
+    assert.ok(!latest().reply_markup.inline_keyboard.flat().some((x: any) => x.url));
+    await click(button('Dager'));
+    assert.ok(latest().reply_markup.inline_keyboard.flat().some((x: any) => x.url?.includes(current.folderId)));
+    await click(button('🗄 Արխիվացնել')); await click(button('❌ Չեղարկել'));
+    assert.equal(repo.list(supplier.id).find((v) => v.id === current.id)?.status, 'current');
+    await click(button('🗄 Արխիվացնել')); await click(button('🗄 Արխիվացնել'));
+    assert.equal(repo.list(supplier.id).find((v) => v.id === current.id)?.status, 'archived');
+    assert.ok(!button('Dager'));
+    await click(button('🗂 Արխիվ'));
     assert.ok(latest().reply_markup.inline_keyboard.flat().some((x: any) => x.url?.includes(old.folderId)));
   } finally { proto.callApi = original; globalThis.fetch = originalFetch; db.close(); }
 });

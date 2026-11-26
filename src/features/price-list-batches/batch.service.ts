@@ -20,7 +20,30 @@ export class BatchService {
   private readonly root: string;
   private rootChecked = false;
   private readonly supplierFolders = new Set<string>();
+  private readonly archiving = new Set<number>();
   constructor(repo: BatchRepository, drive: BatchDrive, root: string) { this.repo = repo; this.drive = drive; this.root = root; }
+  async archive(supplierId: number, versionId: number): Promise<void> {
+    if (this.archiving.has(versionId)) throw new Error('Archive in progress');
+    this.archiving.add(versionId);
+    try {
+      const versions = this.repo.list(supplierId);
+      const version = versions.find((v) => v.id === versionId && v.status === 'current');
+      if (!version || versions.some((v) => v.status === 'uploading' && v.brand.toLowerCase() === version.brand.toLowerCase())) throw new Error('Price list changed');
+      const archivedName = `[Archived] ${version.folderName}`;
+      const folder = await this.drive.get(version.folderId);
+      if (folder.name !== version.folderName && folder.name !== archivedName) throw new Error('Folder changed');
+      if (folder.name !== archivedName) {
+        try { await this.drive.rename(version.folderId, archivedName); }
+        catch (error) { if ((await this.drive.get(version.folderId)).name !== archivedName) throw error; }
+      }
+      if ((await this.drive.get(version.folderId)).name !== archivedName) throw new Error('Archive verification failed');
+      try { this.repo.archive(supplierId, versionId); }
+      catch (error) {
+        try { await this.drive.rename(version.folderId, version.folderName); } catch { /* Retry archive to reconcile if rollback is unavailable. */ }
+        throw error;
+      }
+    } finally { this.archiving.delete(versionId); }
+  }
   private async lookup(id: string): Promise<DriveEntry | undefined> {
     try { return await this.drive.get(id); } catch (error) { if (typeof error === 'object' && error !== null && 'code' in error && error.code === 404) return undefined; throw error; }
   }

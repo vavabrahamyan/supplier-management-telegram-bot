@@ -33,7 +33,7 @@ test('waiting checklist paginates, confirms removals and handles stale actions',
   const click = async (data: string) => bot.handleUpdate({ update_id: ++update, callback_query: { id: String(update), from, chat_instance: 'x', message: { message_id: msg, date: 0, chat }, data } });
   try {
     await start(); await click(button('Ա & <😀>'));
-    assert.equal(latest().text, 'Ա & <😀>');
+    assert.equal(latest().text.trimEnd(), 'Ա & <😀>');
     assert.deepEqual(latest().entities, [{ type: 'bold', offset: 0, length: 'Ա & <😀>'.length }]);
     await click(button('⏳ Սպասում (12)'));
     assert.equal(calls.at(-1)?.method, 'editMessageText');

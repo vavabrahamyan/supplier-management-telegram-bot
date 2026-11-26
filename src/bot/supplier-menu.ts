@@ -10,6 +10,7 @@ import { orderPages, parseOrderItems } from '../features/orders/order.ts';
 import type { SupplierRepository } from '../features/suppliers/supplier.repository.ts';
 import type { Supplier } from '../features/suppliers/supplier.types.ts';
 import { addEntity, compactRows, type TextEntity } from '../utils/telegram-format.ts';
+import { padToTargetWidth } from '../utils/message-width.ts';
 import { text } from '../texts/suppliers.ts';
 import type { Interaction, Screen, SupplierField } from './supplier-menu.types.ts';
 
@@ -59,7 +60,7 @@ export function registerSupplierMenu(bot: Telegraf, repository: SupplierReposito
         const information = details.flatMap((field) => supplier[field] ? [`${text[field]}: ${supplier[field]}`] : []).join('\n');
         message = supplier.name + (information ? `\n\n${information}` : '');
         boldName = supplier.name;
-        buttons = [[Markup.button.callback(`${text.order} (${orders.list(screen.id).length})`, callback(state, 'order')), Markup.button.callback(`${text.waiting} (${waiting.list(screen.id).length})`, callback(state, 'waiting'))], [Markup.button.callback(`${text.notes} (${notes.active(screen.id) ? text.noteActive : text.noteNone})`, callback(state, 'notes'))], ...(batchMenu ? [[Markup.button.callback(text.prices, callback(state, 'prices'))]] : []), [Markup.button.callback(text.information, callback(state, 'info')), Markup.button.callback(text.archive, callback(state, 'archive'))], [Markup.button.callback(text.back, callback(state, 'back'))]];
+        buttons = [[Markup.button.callback(`${text.order} (${orders.list(screen.id).length})`, callback(state, 'order')), Markup.button.callback(`${text.waiting} (${waiting.list(screen.id).length})`, callback(state, 'waiting'))], [Markup.button.callback(`${text.notes} (${notes.active(screen.id) ? text.noteActive : text.noteNone})`, callback(state, 'notes'))], ...(batchMenu ? [[Markup.button.callback(`${text.prices} (${batchMenu.count(screen.id)})`, callback(state, 'prices'))]] : []), [Markup.button.callback(text.information, callback(state, 'info')), Markup.button.callback(text.archive, callback(state, 'archive'))], [Markup.button.callback(text.back, callback(state, 'back'))]];
       } else if (screen.kind === 'note' || screen.kind === 'noteDone' || screen.kind === 'noteInput') {
         const note = notes.active(screen.id);
         boldName = supplier.name.slice(0, 200);
@@ -190,12 +191,27 @@ export function registerSupplierMenu(bot: Telegraf, repository: SupplierReposito
       if (title) { message = `${title}\n\n${message}`; addEntity(entities, 'bold', prefix.length, title); }
     }
     if (codeOffset !== undefined) addEntity(entities, 'code', codeOffset, message.slice(codeOffset - prefix.length, codeOffset - prefix.length + codeLength));
+    const raw = prefix + message;
+    // Put padding on the heading for copyable lists; the item/note text stays untouched.
+    const copyable = screen.kind === 'order' || screen.kind === 'note' || screen.kind === 'orderInput' ||
+      (screen.kind === 'edit' && (screen.field === 'workingHours' || screen.field === 'generalInformation'));
+    let output = raw;
+    if (copyable && raw.includes('\n')) {
+      const end = raw.indexOf('\n');
+      const heading = raw.slice(0, end);
+      const padded = padToTargetWidth(heading);
+      const added = padded.length - heading.length;
+      if (raw.length + added <= 4096) {
+        output = padded + raw.slice(end);
+        for (const entity of entities) if (entity.offset >= end) entity.offset += added;
+      }
+    } else output = padToTargetWidth(raw);
     const options = { ...Markup.inlineKeyboard(compactRows(buttons)), ...(entities.length ? { entities } : {}) };
     if (edit && ctx.callbackQuery?.message && 'message_id' in ctx.callbackQuery.message) {
-      await ctx.editMessageText(prefix + message, options);
+      await ctx.editMessageText(output, options);
       state.messageId = ctx.callbackQuery.message.message_id;
     } else {
-      const sent = await ctx.reply(prefix + message, options);
+      const sent = await ctx.reply(output, options);
       state.messageId = sent.message_id;
     }
     sessions.set(sessionKey(ctx), state);
@@ -408,7 +424,8 @@ export function registerSupplierMenu(bot: Telegraf, repository: SupplierReposito
       const screen = state.screen;
       const current = repository.getById(screen.id);
       if (!current || current.archived) { sessions.delete(sessionKey(ctx)); await render(ctx, { kind: 'list', page: 0 }, false, `${text.missing}\n\n`); return; }
-      if (screen.field === 'phone' && !value.split(',').every((phone) => /^(?:0\d{8}|\+\d{11})$/.test(phone.trim()))) { await ctx.reply(text.invalidPhone); return; }
+      const phoneValue = screen.field === 'phone' ? value.replace(/ /g, '') : value;
+      if (screen.field === 'phone' && !phoneValue.split(',').every((phone) => /^(?:0\d{8}|\+\d{11})$/.test(phone))) { await ctx.reply(text.invalidPhone); return; }
       if (screen.field === 'website') {
         try { const url = new URL(value.includes('://') ? value : `https://${value}`); if (!['http:', 'https:'].includes(url.protocol) || !url.hostname.includes('.') || url.username || url.password || /\s/.test(value)) throw new Error(); }
         catch { await ctx.reply(text.invalidWebsite); return; }
@@ -423,7 +440,7 @@ export function registerSupplierMenu(bot: Telegraf, repository: SupplierReposito
       }
       if (screen.field === 'paymentTerms') { await ctx.reply(text.choose); return; }
       if (screen.field === 'productTypes' && screen.mode !== 'customCategory') { await ctx.reply(text.choose); return; }
-      const storedValue = screen.mode === 'intervalDays' ? `Ամեն ${value} օրը` : screen.mode === 'intervalWeeks' ? `Ամեն ${value} շաբաթը` : value;
+      const storedValue = screen.mode === 'intervalDays' ? `Ամեն ${value} օրը` : screen.mode === 'intervalWeeks' ? `Ամեն ${value} շաբաթը` : phoneValue;
       try { if (screen.field === 'productTypes') repository.setCategory(screen.id, storedValue); else repository.update(screen.id, { [screen.field]: storedValue }); }
       catch (error) {
         if (error instanceof Error && 'errcode' in error && error.errcode === 2067) { await ctx.reply(repository.findByName(value)?.archived ? text.duplicateArchived : text.duplicate); return; }
