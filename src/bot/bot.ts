@@ -9,8 +9,10 @@ import { registerBatchMenu } from './price-batches.ts';
 import type { BatchRepository } from '../features/price-list-batches/batch.repository.ts';
 import type { BatchService } from '../features/price-list-batches/batch.service.ts';
 import { registerSupplierMenu } from './supplier-menu.ts';
+import { registerReminderMenu } from './reminders.ts';
+import type { ReminderRepository } from '../features/reminders/reminder.repository.ts';
 
-export function createBot(config: Config, logger: Logger, suppliers: SupplierRepository, orders: OrderRepository, waiting: WaitingRepository, notes: NoteRepository, batches?: { repository: BatchRepository; service: BatchService }): Telegraf {
+export function createBot(config: Config, logger: Logger, suppliers: SupplierRepository, orders: OrderRepository, waiting: WaitingRepository, notes: NoteRepository, batches?: { repository: BatchRepository; service: BatchService }, reminders?: ReminderRepository): Telegraf {
   const bot = new Telegraf(config.botToken);
   bot.use(async (ctx, next) => {
     if (!ctx.from?.username || !config.allowedTelegramUsernames.has(ctx.from.username.toLowerCase())) {
@@ -25,7 +27,8 @@ export function createBot(config: Config, logger: Logger, suppliers: SupplierRep
     await next();
   });
   const batchMenu = batches ? registerBatchMenu(bot, batches.repository, batches.service, suppliers) : undefined;
-  registerSupplierMenu(bot, suppliers, orders, waiting, notes, logger, batchMenu);
+  const reminderMenu = reminders ? registerReminderMenu(bot, reminders, suppliers) : undefined;
+  registerSupplierMenu(bot, suppliers, orders, waiting, notes, logger, batchMenu, reminderMenu, reminders);
   bot.catch(() => {
     logger.error('Bot', 'An update could not be processed');
   });

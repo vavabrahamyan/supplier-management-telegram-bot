@@ -61,3 +61,9 @@ To set up an app-managed root folder:
 4. Open Google Drive and check that `Price Lists [bot]` exists. Upload a test price list through Telegram and confirm the supplier and dated brand folders appear inside it.
 
 Each run creates a new folder; if verification fails, inspect Drive before retrying. This does not move or migrate files from an existing root. Existing supplier-folder mappings may require a separate migration before changing roots.
+
+## Supplier reminders
+
+Open a supplier and select Հիշեցումներ to configure or disable one schedule. Enter the start date as `DD.MM.YYYY` and time in 24-hour format; schedules use Asia/Yerevan. When editing, the existing start date can be retained or replaced. Configuration must be completed in an authorized private Telegram chat, which becomes the delivery destination. Monthly schedules use the last day of shorter months and return to the original day where available.
+
+The bot checks for due reminders on startup and every minute. Missed occurrences produce one catch-up notification, and the next occurrence remains anchored to the original schedule. A failed send remains due and is retried on a later check. If Telegram accepts a message but the process stops before the database is updated, a duplicate can be sent after restart; delivery is not exactly once. The bot must be running to deliver reminders.

@@ -144,6 +144,15 @@ const migrations = [
     verified INTEGER NOT NULL DEFAULT 0 CHECK(verified IN (0, 1)),
     UNIQUE(version_id, telegram_unique_id)
   );`,
+  `CREATE TABLE supplier_reminders (
+    supplier_id INTEGER PRIMARY KEY REFERENCES suppliers(id),
+    schedule_json TEXT NOT NULL CHECK (json_valid(schedule_json)),
+    chat_id INTEGER NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    next_at TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0)
+  );
+  CREATE INDEX supplier_reminders_due ON supplier_reminders(enabled, next_at);`,
 ];
 
 export function openDatabase(path: string): DatabaseSync {

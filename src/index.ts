@@ -10,6 +10,9 @@ import { NoteRepository } from './features/notes/note.repository.ts';
 import { WaitingRepository } from './features/waiting/waiting.repository.ts';
 import { OrderRepository } from './features/orders/order.repository.ts';
 import { SupplierRepository } from './features/suppliers/supplier.repository.ts';
+import { ReminderRepository } from './features/reminders/reminder.repository.ts';
+import { ReminderScheduler } from './features/reminders/reminder.scheduler.ts';
+import { reminderDelivery } from './bot/reminder-delivery.ts';
 
 async function main(): Promise<void> {
   const config = loadConfig(process.env);
@@ -25,12 +28,16 @@ async function main(): Promise<void> {
       }
     } catch { logger.warn('Drive', 'Google Drive configuration is unavailable'); }
   }
-  const bot = createBot(config, logger, new SupplierRepository(db), new OrderRepository(db), new WaitingRepository(db), new NoteRepository(db), batches);
+  const suppliers = new SupplierRepository(db);
+  const reminders = new ReminderRepository(db);
+  const bot = createBot(config, logger, suppliers, new OrderRepository(db), new WaitingRepository(db), new NoteRepository(db), batches, reminders);
+  const scheduler = new ReminderScheduler(reminders, reminderDelivery(bot, suppliers), () => new Date(), () => logger.warn('Reminders', 'Reminder delivery or scheduling failed; it will be retried'));
   // launch resolves when polling stops, so register signal handlers first.
   let stopping = false;
   const shutdown = (signal: string): void => {
     if (stopping) return;
     stopping = true;
+    scheduler.stop();
     logger.info('Bot', `Received ${signal}; stopping`);
     try {
       bot.stop(signal);
@@ -47,8 +54,10 @@ async function main(): Promise<void> {
     logger.info('Bot', 'Registering Telegram commands');
     await bot.telegram.setMyCommands([{ command: 'start', description: 'Մատակարարներ' }, { command: 'new', description: 'Գլխավոր էջ' }, { command: 'addsupplier', description: 'Ավելացնել մատակարար' }, { command: 'cancel', description: 'Չեղարկել' }]);
     logger.info('Bot', 'Telegram commands registered; connecting');
-    await bot.launch({}, () => logger.info('Bot', 'Telegram bot identity retrieved'));
+    await bot.launch({}, () => { logger.info('Bot', 'Telegram bot identity retrieved'); scheduler.start(); });
   } finally {
+    scheduler.stop();
+    await scheduler.drain();
     process.removeListener('SIGINT', shutdown);
     process.removeListener('SIGTERM', shutdown);
     db.close();

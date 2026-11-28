@@ -1,4 +1,6 @@
 import type { BatchMenu } from './price-batches.ts';
+import type { ReminderMenu } from './reminders.ts';
+import type { ReminderRepository } from '../features/reminders/reminder.repository.ts';
 import { randomBytes } from 'node:crypto';
 import { Markup, type Context, type Telegraf } from 'telegraf';
 import type { Logger } from '../utils/logger.types.ts';
@@ -22,7 +24,7 @@ const weekdays = ['Ամեն երկուշաբթի', 'Ամեն երեքշաբթի'
 const prompts: Record<SupplierField, string> = { name: 'Մուտքագրեք նոր անվանումը։', phone: 'Մուտքագրեք նոր հեռախոսահամար(ներ)', website: 'Մուտքագրեք նոր կայք', address: 'Մուտքագրեք նոր հասցեն։', productTypes: 'Ընտրեք ապրանքատեսակը։', orderDays: 'Ընտրեք պատվերի օրերը։', deliveryDays: 'Ընտրեք առաքման օրերը։', workingHours: 'Մուտքագրեք նոր աշխատանքային ժամերը՝ ԺԺ:ՐՐ-ԺԺ:ՐՐ։', paymentTerms: 'Ընտրեք վճարման եղանակը։', generalInformation: 'Մուտքագրեք նոր ընդհանուր տեղեկությունը։' };
 const details = ['phone', 'website', 'address', 'productTypes', 'orderDays', 'deliveryDays', 'workingHours', 'paymentTerms', 'generalInformation'] as const;
 
-export function registerSupplierMenu(bot: Telegraf, repository: SupplierRepository, orders: OrderRepository, waiting: WaitingRepository, notes: NoteRepository, logger?: Logger, batchMenu?: BatchMenu): void {
+export function registerSupplierMenu(bot: Telegraf, repository: SupplierRepository, orders: OrderRepository, waiting: WaitingRepository, notes: NoteRepository, logger?: Logger, batchMenu?: BatchMenu, reminderMenu?: ReminderMenu, reminders?: ReminderRepository): void {
   const sessions = new Map<string, Interaction>();
   const sessionKey = (ctx: Context) => `${ctx.chat!.id}:${ctx.from!.id}`;
   const list = (query?: string) => query === undefined ? repository.listActive() : repository.searchByName(query);
@@ -60,7 +62,7 @@ export function registerSupplierMenu(bot: Telegraf, repository: SupplierReposito
         const information = details.flatMap((field) => supplier[field] ? [`${text[field]}: ${supplier[field]}`] : []).join('\n');
         message = supplier.name + (information ? `\n\n${information}` : '');
         boldName = supplier.name;
-        buttons = [[Markup.button.callback(`${text.order} (${orders.list(screen.id).length})`, callback(state, 'order')), Markup.button.callback(`${text.waiting} (${waiting.list(screen.id).length})`, callback(state, 'waiting'))], [Markup.button.callback(`${text.notes} (${notes.active(screen.id) ? text.noteActive : text.noteNone})`, callback(state, 'notes'))], ...(batchMenu ? [[Markup.button.callback(`${text.prices} (${batchMenu.count(screen.id)})`, callback(state, 'prices'))]] : []), [Markup.button.callback(text.information, callback(state, 'info')), Markup.button.callback(text.archive, callback(state, 'archive'))], [Markup.button.callback(text.back, callback(state, 'back'))]];
+        buttons = [[Markup.button.callback(`${text.order} (${orders.list(screen.id).length})`, callback(state, 'order')), Markup.button.callback(`${text.waiting} (${waiting.list(screen.id).length})`, callback(state, 'waiting'))], [Markup.button.callback(`${text.notes} (${notes.active(screen.id) ? text.noteActive : text.noteNone})`, callback(state, 'notes'))], ...(batchMenu ? [[Markup.button.callback(`${text.prices} (${batchMenu.count(screen.id)})`, callback(state, 'prices'))]] : []), ...(reminderMenu ? [[Markup.button.callback('🔔 Հիշեցումներ', callback(state, 'reminders'))]] : []), [Markup.button.callback(text.information, callback(state, 'info')), Markup.button.callback(text.archive, callback(state, 'archive'))], [Markup.button.callback(text.back, callback(state, 'back'))]];
       } else if (screen.kind === 'note' || screen.kind === 'noteDone' || screen.kind === 'noteInput') {
         const note = notes.active(screen.id);
         boldName = supplier.name.slice(0, 200);
@@ -221,6 +223,13 @@ export function registerSupplierMenu(bot: Telegraf, repository: SupplierReposito
   bot.command('cancel', async (ctx) => { sessions.delete(sessionKey(ctx)); await render(ctx, { kind: 'list', page: 0 }); });
   bot.command('addsupplier', async (ctx) => { sessions.delete(sessionKey(ctx)); await render(ctx, { kind: 'add' }); });
   bot.on('callback_query', async (ctx, nextHandler) => {
+    if (!('data' in ctx.callbackQuery) || !ctx.callbackQuery.data.startsWith('remorder:')) return nextHandler();
+    const match = /^remorder:([1-9]\d*)$/.exec(ctx.callbackQuery.data);
+    const id = Number(match?.[1]); const reminder = reminders?.get(id); const supplier = repository.getById(id);
+    if (!match || !ctx.chat || !reminder?.enabled || reminder.chatId !== ctx.chat.id || !supplier || supplier.archived) { await ctx.answerCbQuery(text.expired); return; }
+    await ctx.answerCbQuery(); await render(ctx, { kind: 'order', id, page: 0, orderPage: 0 });
+  });
+  bot.on('callback_query', async (ctx, nextHandler) => {
     const incoming = ctx.callbackQuery;
     if (!('data' in incoming) || (!incoming.data.startsWith('sup:') && !/^[a-f0-9]{12}:/.test(incoming.data))) return nextHandler();
     if (!ctx.chat || !ctx.from) { await ctx.answerCbQuery(text.expired); return; }
@@ -251,6 +260,10 @@ export function registerSupplierMenu(bot: Telegraf, repository: SupplierReposito
       sessions.delete(sessionKey(ctx)); await ctx.answerCbQuery();
       await batchMenu.open(ctx, screen.id, async (backCtx) => render(backCtx, screen));
       return;
+    }
+    else if (action === 'reminders' && screen.kind === 'workspace' && reminderMenu) {
+      sessions.delete(sessionKey(ctx)); await ctx.answerCbQuery();
+      await reminderMenu.open(ctx, screen.id, async (backCtx) => render(backCtx, screen)); return;
     }
     else if (action === 'notes' && screen.kind === 'workspace') {
       const current = notes.active(screen.id);
